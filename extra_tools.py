@@ -74,19 +74,27 @@ async def search_products(query: str, limit: int = 15) -> str:
     if len(words) < 3:
         return json.dumps({"error": "query must have at least 3 characters"})
     limit = max(1, min(int(limit), 30))
-    params = {
-        "q": f'{words.lower()} countries_tags:"en:germany"',
-        "langs": "de",
-        "page_size": limit * 2,
-        "fields": "code," + FIELDS,
-    }
-    try:
-        async with httpx.AsyncClient(timeout=15, headers=HEADERS) as client:
-            response = await client.get(SEARCH_URL, params=params)
-        response.raise_for_status()
-        return json.dumps({"products": parse_search(response.json(), limit)}, ensure_ascii=False)
-    except (httpx.HTTPError, ValueError) as exc:
-        return json.dumps({"error": f"Open Food Facts request failed: {type(exc).__name__}"})
+    # the plain query is the fallback for when the service rejects the country filter
+    queries = [f'{words.lower()} AND countries_tags:"en:germany"', words.lower()]
+    problems = []
+    async with httpx.AsyncClient(timeout=12, headers=HEADERS, follow_redirects=True) as client:
+        for query_text in queries:
+            params = {
+                "q": query_text,
+                "langs": "de,en",
+                "page_size": limit * 2,
+                "fields": "code," + FIELDS,
+            }
+            try:
+                response = await client.get(SEARCH_URL, params=params)
+                response.raise_for_status()
+                products = parse_search(response.json(), limit)
+                return json.dumps({"products": products}, ensure_ascii=False)
+            except httpx.HTTPStatusError as exc:
+                problems.append(f"HTTP {exc.response.status_code} {exc.response.text[:200]}")
+            except (httpx.HTTPError, ValueError) as exc:
+                problems.append(type(exc).__name__)
+    return json.dumps({"error": "Open Food Facts request failed: " + " | ".join(problems)})
 
 
 WEATHER_URL = "https://api.open-meteo.com/v1/forecast"

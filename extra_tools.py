@@ -1,7 +1,9 @@
-"""Starts the upstream garmin-mcp server with three extra read-only tools.
+"""Starts the upstream garmin-mcp server with four extra read-only tools.
 
 lookup_barcode reads a product from Open Food Facts (ODbL,
 https://world.openfoodfacts.org); only the barcode is sent there.
+search_products finds products by name in Open Food Facts; only the search words are
+sent there.
 get_weather reads a forecast from Open-Meteo (CC BY 4.0, free for
 non-commercial use, https://open-meteo.com); only the coordinates are sent there.
 get_activity_track reads the GPS track of an activity from Garmin Connect.
@@ -39,6 +41,52 @@ NUTRIENTS = {
     "b12": ("vitamin-b12", 1_000_000),
     "iodine": ("iodine", 1_000_000),
 }
+
+
+SEARCH_URL = "https://search.openfoodfacts.org/search"
+
+
+def parse_search(payload, limit):
+    """Products with a name and kcal, each name and brand once."""
+    out, seen = [], set()
+    for product in payload.get("hits") or []:
+        item = product_fields(str(product.get("code") or ""), product)
+        key = (item["name"].lower(), item["brand"].lower())
+        if not item["name"] or "kcal" not in item["per_100g"] or key in seen:
+            continue
+        seen.add(key)
+        out.append(item)
+    return out[:limit]
+
+
+async def search_products(query: str, limit: int = 15) -> str:
+    """Search packaged foods sold in Germany by product or brand name in Open Food Facts.
+
+    Returns products with barcode, name, brand, package size and nutrients per
+    100 g in the same units as lookup_barcode.
+
+    Args:
+        query: Product or brand name, at least 3 characters
+        limit: Number of products to return, 1 to 30
+    """
+    # only words: the search service reads other characters as query syntax
+    words = " ".join(re.findall(r"\w+", query))[:80]
+    if len(words) < 3:
+        return json.dumps({"error": "query must have at least 3 characters"})
+    limit = max(1, min(int(limit), 30))
+    params = {
+        "q": f'{words.lower()} countries_tags:"en:germany"',
+        "langs": "de",
+        "page_size": limit * 2,
+        "fields": "code," + FIELDS,
+    }
+    try:
+        async with httpx.AsyncClient(timeout=15, headers=HEADERS) as client:
+            response = await client.get(SEARCH_URL, params=params)
+        response.raise_for_status()
+        return json.dumps({"products": parse_search(response.json(), limit)}, ensure_ascii=False)
+    except (httpx.HTTPError, ValueError) as exc:
+        return json.dumps({"error": f"Open Food Facts request failed: {type(exc).__name__}"})
 
 
 WEATHER_URL = "https://api.open-meteo.com/v1/forecast"
@@ -91,17 +139,21 @@ def parse_product(code, payload):
     product = payload.get("product") if payload.get("status") == 1 else None
     if not product:
         return {"found": False, "barcode": code}
+    return {"found": True, **product_fields(code, product)}
+
+
+def product_fields(code, product):
     values = product.get("nutriments") or {}
     per_100g = {}
     for name, (source, factor) in NUTRIENTS.items():
         amount = _number(values.get(source + "_100g"))
         if amount is not None:
             per_100g[name] = round(amount * factor, 3)
+    brands = product.get("brands") or ""
     return {
-        "found": True,
         "barcode": code,
         "name": product.get("product_name_de") or product.get("product_name") or "",
-        "brand": product.get("brands") or "",
+        "brand": ", ".join(brands) if isinstance(brands, list) else brands,
         "quantity": product.get("quantity") or "",
         "serving_g": _number(product.get("serving_quantity")),
         "per_100g": per_100g,
@@ -191,6 +243,7 @@ def _register_with_extras(app):
     app = _register_nutrition(app)
     read_only = ToolAnnotations(readOnlyHint=True, openWorldHint=True)
     app.tool(annotations=read_only)(lookup_barcode)
+    app.tool(annotations=read_only)(search_products)
     app.tool(annotations=read_only)(get_weather)
     app.tool(annotations=read_only)(get_activity_track)
     return app

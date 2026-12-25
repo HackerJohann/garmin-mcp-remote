@@ -55,7 +55,7 @@ exposed.
 
 `extra_tools.py` starts the upstream server with four extra read-only tools:
 
-- `search_products`: packaged foods sold in Germany by product or brand name from
+- `search_products`: packaged foods by product or brand name, German ones first, from
   Open Food Facts (ODbL). Only the search words are sent.
 - `lookup_barcode`: nutrients per 100 g for an EAN/UPC barcode from
   [Open Food Facts](https://world.openfoodfacts.org) (Open Database License).

@@ -1,11 +1,13 @@
-"""Starts the upstream garmin-mcp server with two extra read-only tools.
+"""Starts the upstream garmin-mcp server with three extra read-only tools.
 
 lookup_barcode reads a product from Open Food Facts (ODbL,
 https://world.openfoodfacts.org); only the barcode is sent there.
 get_weather reads a forecast from Open-Meteo (CC BY 4.0, free for
 non-commercial use, https://open-meteo.com); only the coordinates are sent there.
+get_activity_track reads the GPS track of an activity from Garmin Connect.
 """
 
+import asyncio
 import json
 import re
 
@@ -130,6 +132,58 @@ async def lookup_barcode(barcode: str) -> str:
         return json.dumps({"error": f"Open Food Facts request failed: {type(exc).__name__}"})
 
 
+def parse_track(details: dict, max_points: int) -> dict:
+    """Thin the GPS samples of a Garmin activity-details response to max_points."""
+    index = {d.get("key"): d.get("metricsIndex") for d in details.get("metricDescriptors") or []}
+    lat, lon, ele = (index.get(k) for k in ("directLatitude", "directLongitude", "directElevation"))
+    samples = []
+    if lat is not None and lon is not None:
+        for row in details.get("activityDetailMetrics") or []:
+            values = row.get("metrics") or []
+            if len(values) > max(lat, lon) and values[lat] is not None and values[lon] is not None:
+                height = values[ele] if ele is not None and len(values) > ele else None
+                samples.append((values[lat], values[lon], height))
+    if not samples:
+        for point in (details.get("geoPolylineDTO") or {}).get("polyline") or []:
+            if point.get("lat") is not None and point.get("lon") is not None:
+                samples.append((point["lat"], point["lon"], point.get("altitude")))
+    if not samples:
+        return {"found": False}
+    step = max(1, -(-len(samples) // max_points))
+    keep = samples[::step]
+    if keep[-1] != samples[-1]:
+        keep.append(samples[-1])
+    heights = [s for s in samples if s[2] is not None]
+    top = max(heights, key=lambda s: s[2]) if heights else None
+    return {
+        "found": True,
+        "points": [[round(a, 5), round(b, 5)] for a, b, _ in keep],
+        "high": {"lat": round(top[0], 5), "lon": round(top[1], 5), "elevation_m": round(top[2])}
+        if top
+        else None,
+    }
+
+
+async def get_activity_track(activity_id: int, max_points: int = 200) -> str:
+    """GPS track of an activity as a thinned list of [latitude, longitude] pairs.
+
+    Also returns the highest recorded point. found is false for activities
+    without GPS data.
+
+    Args:
+        activity_id: Garmin activity ID
+        max_points: Number of track points to return, 20 to 1000
+    """
+    try:
+        details = await asyncio.to_thread(
+            nutrition.garmin_client.get_activity_details, str(int(activity_id)), 2000, 2000
+        )
+        track = parse_track(details or {}, max(20, min(int(max_points), 1000)))
+        return json.dumps({"activity_id": int(activity_id), **track})
+    except Exception as exc:
+        return json.dumps({"error": f"Garmin track request failed: {type(exc).__name__}"})
+
+
 _register_nutrition = nutrition.register_tools
 
 
@@ -138,6 +192,7 @@ def _register_with_extras(app):
     read_only = ToolAnnotations(readOnlyHint=True, openWorldHint=True)
     app.tool(annotations=read_only)(lookup_barcode)
     app.tool(annotations=read_only)(get_weather)
+    app.tool(annotations=read_only)(get_activity_track)
     return app
 
 

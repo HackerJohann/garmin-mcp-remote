@@ -53,13 +53,14 @@ exposed.
 
 ## Extra tools
 
-`extra_tools.py` starts the upstream server with two extra read-only tools:
+`extra_tools.py` starts the upstream server with three extra read-only tools:
 
 - `lookup_barcode`: nutrients per 100 g for an EAN/UPC barcode from
   [Open Food Facts](https://world.openfoodfacts.org) (Open Database License).
   Only the barcode is sent there.
 - `get_weather`: forecast from [Open-Meteo](https://open-meteo.com)
   (CC BY 4.0, free for non-commercial use). Only the coordinates are sent there.
+- `get_activity_track`: thinned GPS track and highest point of an activity.
 
 ## Quickstart (local / VPS / home server)
 

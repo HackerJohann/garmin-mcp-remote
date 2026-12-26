@@ -1,4 +1,4 @@
-"""Starts the upstream garmin-mcp server with four extra read-only tools.
+"""Starts the upstream garmin-mcp server with five extra read-only tools.
 
 lookup_barcode reads a product from Open Food Facts (ODbL,
 https://world.openfoodfacts.org); only the barcode is sent there.
@@ -7,9 +7,12 @@ sent there.
 get_weather reads a forecast from Open-Meteo (CC BY 4.0, free for
 non-commercial use, https://open-meteo.com); only the coordinates are sent there.
 get_activity_track reads the GPS track of an activity from Garmin Connect.
+get_webcam reads the current picture of a camera on www.foto-webcam.eu, whose terms
+allow showing it if a click on it opens the camera's page.
 """
 
 import asyncio
+import base64
 import json
 import re
 
@@ -261,6 +264,41 @@ async def get_activity_track(activity_id: int, max_points: int = 200) -> str:
         return json.dumps({"error": f"Garmin track request failed: {type(exc).__name__}"})
 
 
+WEBCAM_PAGE = "https://www.foto-webcam.eu/webcam/{}/"
+WEBCAM_MAX_BYTES = 600_000
+
+
+async def get_webcam(camera: str) -> str:
+    """Current picture of a mountain webcam on www.foto-webcam.eu, as base64 JPEG.
+
+    Show the picture uncropped and link it to page, the camera's own page.
+
+    Args:
+        camera: Name of the camera in its address, for example zugspitze
+    """
+    if not re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)*", camera) or len(camera) > 40:
+        return json.dumps({"error": "camera must be a name such as zugspitze"})
+    page = WEBCAM_PAGE.format(camera)
+    try:
+        async with httpx.AsyncClient(timeout=15, headers=HEADERS) as client:
+            response = await client.get(page + "current/720.jpg")
+        response.raise_for_status()
+    except httpx.HTTPError as exc:
+        return json.dumps({"error": f"foto-webcam.eu request failed: {type(exc).__name__}"})
+    picture = response.content
+    if not picture.startswith(b"\xff\xd8") or len(picture) > WEBCAM_MAX_BYTES:
+        return json.dumps({"error": "foto-webcam.eu sent no usable picture"})
+    return json.dumps(
+        {
+            "camera": camera,
+            "page": page,
+            "taken": response.headers.get("last-modified"),
+            "mime_type": "image/jpeg",
+            "data": base64.b64encode(picture).decode(),
+        }
+    )
+
+
 _register_nutrition = nutrition.register_tools
 
 
@@ -271,6 +309,7 @@ def _register_with_extras(app):
     app.tool(annotations=read_only)(search_products)
     app.tool(annotations=read_only)(get_weather)
     app.tool(annotations=read_only)(get_activity_track)
+    app.tool(annotations=read_only)(get_webcam)
     return app
 
 

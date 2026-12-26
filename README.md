@@ -53,7 +53,7 @@ exposed.
 
 ## Extra tools
 
-`extra_tools.py` starts the upstream server with four extra read-only tools:
+`extra_tools.py` starts the upstream server with five extra read-only tools:
 
 - `search_products`: packaged foods by product or brand name, German ones first, from
   Open Food Facts (ODbL). Only the search words are sent.
@@ -63,6 +63,8 @@ exposed.
 - `get_weather`: forecast from [Open-Meteo](https://open-meteo.com)
   (CC BY 4.0, free for non-commercial use). Only the coordinates are sent there.
 - `get_activity_track`: thinned GPS track and highest point of an activity.
+- `get_webcam`: current picture of a mountain camera on
+  [foto-webcam.eu](https://www.foto-webcam.eu). Only the camera name is sent there.
 
 ## Quickstart (local / VPS / home server)
 
